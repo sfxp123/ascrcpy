@@ -50,8 +50,8 @@ jobs:
             :app:testDebugUnitTest \
             :app:assembleDebug \
             :app:assembleRelease \
-            -PascrcpyVersionCode=$((10400 + ${GITHUB_RUN_NUMBER})) \
-            -PascrcpyVersionName="1.4.${GITHUB_RUN_NUMBER}"
+            -PascrcpyVersionCode=$((10500 + ${GITHUB_RUN_NUMBER})) \
+            -PascrcpyVersionName="1.5.${GITHUB_RUN_NUMBER}"
 
       - name: Upload the debug APK
         uses: actions/upload-artifact@v4
