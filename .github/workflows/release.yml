@@ -1,8 +1,8 @@
 name: Release
 
-# Push a tag shaped like v1.2.3 to publish a signed APK as a GitHub release.
+# Push a tag shaped like v1.5 or v1.5.0 to publish a signed APK as a GitHub release.
 # The version in the APK is derived from the tag; the tag must therefore be
-# MAJOR.MINOR.PATCH so that versionCode can be incremented automatically.
+# MAJOR.MINOR or MAJOR.MINOR.PATCH so that versionCode can be incremented automatically.
 on:
   push:
     tags:
@@ -59,12 +59,18 @@ jobs:
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          if [[ ! "$TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)(-.*)?$ ]]; then
-            echo "::error::Tag must look like v1.2.3, got '$TAG'."
+          if [[ ! "$TAG" =~ ^v?([0-9]+)\.([0-9]+)(\.([0-9]+))?(-.*)?$ ]]; then
+            echo "::error::Tag must look like v1.5 or v1.5.0, got '$TAG'."
             exit 1
           fi
-          version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
-          major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"; patch="${BASH_REMATCH[3]}"
+          major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"
+          patch="${BASH_REMATCH[4]:-0}"
+          suffix="${BASH_REMATCH[5]}"
+          version="${major}.${minor}"
+          if [ -n "${BASH_REMATCH[4]}" ]; then
+            version="${version}.${BASH_REMATCH[4]}"
+          fi
+          version="${version}${suffix}"
           # Without this bound the scheme collides: v1.100.0 would produce 20000, the same
           # versionCode as v2.0.0, and could not be installed over it.
           if [ "$minor" -ge 100 ] || [ "$patch" -ge 100 ] || [ "$major" -ge 210000 ]; then
@@ -76,7 +82,7 @@ jobs:
             echo "tag=${TAG}"
             echo "version=$version"
             echo "code=$code"
-            echo "prerelease=$([ -n "${BASH_REMATCH[4]}" ] && echo true || echo false)"
+            echo "prerelease=$([ -n "$suffix" ] && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
           echo "Publishing $version (versionCode $code) from tag $TAG"
 

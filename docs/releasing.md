@@ -1,6 +1,6 @@
 # 发布流程
 
-推送 `vMAJOR.MINOR.PATCH` 形式的 tag，GitHub Actions 会构建已签名的 release APK 并发布为
+推送 `vMAJOR.MINOR` 或 `vMAJOR.MINOR.PATCH` 形式的 tag，GitHub Actions 会构建已签名的 release APK 并发布为
 GitHub Release。普通 push 和 pull request 只会跑 [CI workflow](../.github/workflows/ci.yml)
 里的构建和单元测试。
 
@@ -77,7 +77,7 @@ git push origin v1.0.0
 - `MINOR` 和 `PATCH` 必须小于 100，否则编码会进位撞车（例如 `v1.100.0` 会得到 `20000`，和
   `v2.0.0` 一样）。workflow 会直接拒绝这类 tag。
 - `MAJOR` 必须小于 210000，超过后 `versionCode` 会超出 Android 上限。
-- 不接受两段或四段形式的 tag（如 `v1.2`、`v1.2.3.4`），避免发布出无法升级的包。
+- 不接受四段形式的 tag（如 `v1.2.3.4`），避免发布出无法升级的包。
 
 ## 与 scrcpy 版本的关系
 

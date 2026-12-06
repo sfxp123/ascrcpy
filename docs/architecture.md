@@ -108,7 +108,7 @@ Tailcat 连接由 `app` 的 `TailcatForwarder` 管理官方 Tailcat 进程。它
 | `ScrcpyClient` | 上传/启动 server、打开通道、管理协程与关闭顺序 |
 | `VideoStreamDecoder` | 解析 codec/session/frame 元数据并驱动 `MediaCodec` |
 | `ControlMessageWriter` | 序列化触摸、按键和显示电源（息屏）控制消息 |
-| `ScrcpyConfig` | 分辨率、码率、最大帧率、虚拟屏（`new_display`）与息屏运行配置 |
+| `ScrcpyConfig` | 分辨率、码率、最大帧率与息屏运行配置 |
 | `ScrcpyState` | 安装、启动、连接、播放、失败状态 |
 
 该模块只通过 `AdbClient` 与设备通信，不依赖默认 TCP 实现。
@@ -208,6 +208,36 @@ message。MOVE 事件会为所有当前 pointer 分别发送消息。
 fit-center 策略居中显示，多余区域保持黑色，不拉伸或裁剪被控设备画面。
 
 控制消息采用大端序，包含 action、pointer id、远端坐标、远端尺寸、pressure 与 button flags。
+
+## 6.1 GameScrcpy 传输（GSCP/1）
+
+`udpMode` 开关现在选择 GameScrcpy 的 `gs-server`（asset `gs-server-2.3.0.apk`，协议版本 2），
+不再使用 ddlx 的 UDP 直连。服务端仍由 `app_process` 启动：
+
+- 会话 token 为 16 字节随机数，只通过 shell stdin 的 `GS_TOKEN=<hex>` 行传入，不出现在命令行。
+- 服务端打印 `GS_READY 2` 后才开始握手；启动失败打印 `GS_FAILED ...`。
+- 控制与视频各用一条 ADB `localabstract:gamescrcpy_<hex>` 流，不需要额外端口或端口转发。
+
+握手：ServerHello（magic/version/nonce）→ ClientHello（version、客户端名、
+`HMAC-SHA256(token, "GSCP/1 hello" ‖ nonce)`）→ Welcome（能力表）→ 视频流 ServerHello →
+ChannelOpen（channel 1、`HMAC-SHA256(token, "GSCP/1 channel" ‖ nonce ‖ 0x01)`）→
+ChannelAccepted → 控制通道发送 ConfigureVideo（display 0、H.264、maxSize、maxFps、码率）。
+
+视频流是 20 字节媒体包头（kind、flags、session、ptsUs、encodeDelayUs、size）+ payload：
+kind 0 为会话描述（codec、帧宽高），kind 1 为 SPS/PPS（作为 `csd-0`），kind 2 为访问单元；
+同一 session 内复用 `MediaCodec`，会话变化时重建解码器。
+
+控制通道承载 TouchFrame、Key、SetDisplayPower，并每 2 秒发送一次 Ping；服务端控制读超时为
+6 秒，缺少心跳会结束会话。`GscpProtocol.kt` 的编解码由 `GscpProtocolTest` 对照 GameScrcpy
+发布的 `protocol/vectors` 校验。
+
+## 6.2 旧 UDP 直连（scrcpy-py-ddlx，保留代码）
+
+界面不再提供入口，`ScrcpyClient.startUdp` 与 asset `scrcpy-server-v3.3.4-ddlx.apk` 仍保留
+作为回退与参考。该实现使用 27185/UDP 视频、27184/TCP 控制与 27183/UDP 发现，24 字节传输头
++ 12 字节 scrcpy 包头，数据报限制在 1200 字节并在应用层分片；客户端每 200ms 发送
+`TYPE_RECEIVER_REPORT`(27)，服务端 `VideoLinkController` 在丢包率 > 2% 或排队延迟 > 100ms 时
+降码率、请求关键帧并丢弃非关键帧，连续良好报告后回升码率。
 
 ## 7. 状态与所有权
 

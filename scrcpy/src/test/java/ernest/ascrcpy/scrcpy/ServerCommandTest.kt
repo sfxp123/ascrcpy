@@ -29,31 +29,6 @@ class ServerCommandTest {
         assertTrue(command.contains("max_fps=30"))
     }
 
-    @Test fun encodesVirtualDisplayVariants() {
-        assertTrue(buildServerCommand(ScrcpyConfig(virtualDisplay = VirtualDisplay()), 1)
-            .contains("new_display= "))
-        assertTrue(buildServerCommand(ScrcpyConfig(virtualDisplay = VirtualDisplay(1920, 1080)), 1)
-            .contains("new_display=1920x1080 "))
-        assertTrue(buildServerCommand(ScrcpyConfig(virtualDisplay = VirtualDisplay(1920, 1080, 240)), 1)
-            .contains("new_display=1920x1080/240 "))
-        assertTrue(buildServerCommand(ScrcpyConfig(virtualDisplay = VirtualDisplay(dpi = 240)), 1)
-            .contains("new_display=/240 "))
-    }
-
-    @Test fun rejectsInvalidVirtualDisplayDimensions() {
-        val invalid = listOf(
-            { VirtualDisplay(1920, 0) },
-            { VirtualDisplay(0, 1080) },
-            { VirtualDisplay(-1, -1) },
-            { VirtualDisplay(0, 0, -1) },
-        )
-        invalid.forEach { build ->
-            var thrown = false
-            try { build() } catch (error: IllegalArgumentException) { thrown = true }
-            assertTrue(thrown)
-        }
-    }
-
     @Test fun unlimitedResolutionIsEncodedAsZero() {
         assertTrue(buildServerCommand(ScrcpyConfig(maxSize = 0), 1).contains("max_size=0"))
     }
@@ -63,5 +38,24 @@ class ServerCommandTest {
             buildServerCommand(ScrcpyConfig(), 7),
             buildServerCommand(ScrcpyConfig(turnScreenOff = true), 7),
         )
+    }
+
+    @Test fun udpCommandStartsTheNetworkTransport() {
+        val command = buildUdpServerCommand(ScrcpyConfig())
+        assertTrue(command.startsWith(
+            "CLASSPATH=/data/local/tmp/ascrcpy-udp-server.apk app_process / com.genymobile.scrcpy.Server 3.3.4 "))
+        assertTrue(command.contains("control_port=27184"))
+        assertTrue(command.contains("video_port=27185"))
+        assertTrue(command.contains("file_port=27187"))
+        assertTrue(command.contains("discovery_port=27183"))
+        assertTrue(command.contains("stay_alive=true"))
+        assertTrue(command.contains("send_device_meta=true send_dummy_byte=true"))
+        assertFalse(command.contains("tunnel_forward=true"))
+    }
+
+    @Test fun gscpCommandUsesTheNativeUdpTransport() {
+        val command = buildGscpServerCommand("gamescrcpy_test")
+        assertTrue(command.contains("CLASSPATH=/data/local/tmp/ascrcpy-gs-server.apk"))
+        assertTrue(command.contains("socket=gamescrcpy_test transport=udp udpPort=0"))
     }
 }

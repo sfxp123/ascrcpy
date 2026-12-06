@@ -7,9 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Covers the placement maths that keeps the floating remote where the user dropped it. A remote
- * that is remembered by a size-specific top-left corner gets re-clamped as soon as the docked icon
- * grows into the panel, which is what used to snap it back to a screen edge.
+ * Covers the placement maths that keeps the floating remote where the user dropped it.
+ *
+ * The remote is remembered by the top-left corner of its docked icon, never by a size-specific
+ * centre or panel position, so expanding into the panel and collapsing back cannot move it. Only a
+ * drag rewrites that anchor.
  */
 class FloatingRemotePlacementTest {
   private val width = 1000f
@@ -23,62 +25,57 @@ class FloatingRemotePlacementTest {
   private val panel = RemoteBounds(width, height, panelWidth, panelHeight)
 
   @Test
-  fun topLeftIsDerivedFromCentreAndKeptOnScreen() {
-    assertEquals(Offset(480f, 980f), panel.topLeft(Offset(582f, 1154f)))
-    assertEquals(Offset(796f, 980f), icon.topLeft(Offset(816f, 1000f)))
-  }
-
-  @Test
-  fun centreSurvivesARoundTripThroughTopLeft() {
-    val centre = Offset(582f, 1154f)
-    assertEquals(centre, panel.centerOf(panel.topLeft(centre)))
-  }
-
-  @Test
-  fun panelIsNeverPushedPastTheRightEdge() {
-    assertEquals(panel.maxX, panel.topLeft(Offset(width, height / 2f)).x)
-    assertEquals(0f, panel.topLeft(Offset(0f, height / 2f)).x)
-  }
-
-  @Test
   fun plainDragKeepsTheDroppedPosition() {
     val dropped = Offset(300f, 900f)
     val placement = keepRemote(dropped, icon, collapsed = true)
 
     assertEquals(true, placement.collapsed)
-    assertEquals(dropped, icon.topLeft(placement.center))
+    assertEquals(dropped, placement.anchor)
   }
 
   @Test
-  fun expandingTheIconKeepsItsTopLeftCorner() {
+  fun expandingTheIconKeepsItsAnchor() {
     val dropped = Offset(300f, 900f)
     val placement = settleRemote(dropped, dropped.x, icon, icon, panel, edgeThreshold, collapsed = true)
 
     assertEquals(false, placement.collapsed)
-    assertEquals(dropped, panel.topLeft(placement.center))
-    // Shrinking back must return the icon to the same corner, so repeated toggles never drift.
-    val collapsedAgain = keepRemote(panel.topLeft(placement.center), icon, collapsed = true)
-    assertEquals(dropped, icon.topLeft(collapsedAgain.center))
+    assertEquals(dropped, placement.anchor)
+    // Rendering the wider panel clamps the anchor, but the stored anchor must not change.
+    assertEquals(dropped, panel.clamp(placement.anchor.x, placement.anchor.y))
+  }
+
+  @Test
+  fun collapsingAnExpandedRemoteReturnsToTheSameCorner() {
+    val dropped = Offset(300f, 900f)
+    val expanded = expandRemote(dropped)
+    val collapsed = keepRemote(expanded.anchor, icon, collapsed = true)
+
+    assertEquals(true, collapsed.collapsed)
+    assertEquals(dropped, collapsed.anchor)
+    assertEquals(dropped, icon.clamp(collapsed.anchor.x, collapsed.anchor.y))
   }
 
   @Test
   fun expandingADockedIconKeepsItFullyVisible() {
-    val placement = expandRemote(Offset(icon.maxX, 500f), panel)
-    val topLeft = panel.topLeft(placement.center)
+    val anchor = Offset(icon.maxX, 500f)
+    val placement = expandRemote(anchor)
+    val topLeft = panel.clamp(placement.anchor.x, placement.anchor.y)
 
     assertEquals(panel.maxX, topLeft.x)
     assertEquals(500f, topLeft.y)
+    // The stored anchor is the icon corner, so collapsing again lands on the same icon position.
+    assertEquals(anchor, icon.clamp(placement.anchor.x, placement.anchor.y))
   }
 
   @Test
   fun droppingThePanelAgainstAnEdgeDocksItToThatEdge() {
     val left = dockRemote(Offset(10f, 900f), icon, nearLeft = true, nearRight = false)
     assertEquals(true, left.collapsed)
-    assertEquals(0f, icon.topLeft(left.center).x)
+    assertEquals(0f, left.anchor.x)
 
     val right = dockRemote(Offset(panel.maxX - 10f, 900f), icon, nearLeft = false, nearRight = true)
     assertEquals(true, right.collapsed)
-    assertEquals(icon.maxX, icon.topLeft(right.center).x)
+    assertEquals(icon.maxX, right.anchor.x)
   }
 
   @Test
@@ -86,8 +83,8 @@ class FloatingRemotePlacementTest {
     val placement = settleRemote(Offset(0f, 700f), 400f, panel, icon, panel, edgeThreshold, collapsed = false)
 
     assertEquals(true, placement.collapsed)
-    assertEquals(0f, icon.topLeft(placement.center).x)
-    assertEquals(700f, icon.topLeft(placement.center).y)
+    assertEquals(0f, placement.anchor.x)
+    assertEquals(700f, placement.anchor.y)
   }
 
   @Test
@@ -96,7 +93,7 @@ class FloatingRemotePlacementTest {
     val placement = settleRemote(dropped, dropped.x, panel, icon, panel, edgeThreshold, collapsed = false)
 
     assertEquals(false, placement.collapsed)
-    assertEquals(dropped, panel.topLeft(placement.center))
+    assertEquals(dropped, placement.anchor)
   }
 
   @Test
@@ -107,8 +104,8 @@ class FloatingRemotePlacementTest {
       collapsed = false)
 
     assertEquals(false, placement.collapsed)
-    assertEquals(panel.maxX, panel.topLeft(placement.center).x)
-    assertEquals(900f, panel.topLeft(placement.center).y)
+    assertEquals(panel.maxX, placement.anchor.x)
+    assertEquals(900f, placement.anchor.y)
   }
 
   @Test
@@ -117,7 +114,7 @@ class FloatingRemotePlacementTest {
     val placement = settleRemote(dropped, panel.maxX, panel, icon, panel, edgeThreshold, collapsed = false)
 
     assertEquals(false, placement.collapsed)
-    assertEquals(dropped, panel.topLeft(placement.center))
+    assertEquals(dropped, placement.anchor)
   }
 
   @Test
@@ -126,7 +123,7 @@ class FloatingRemotePlacementTest {
 
     assertEquals(0f, tiny.maxX)
     assertEquals(0f, tiny.maxY)
-    assertEquals(Offset(0f, 0f), tiny.topLeft(Offset(5f, 5f)))
+    assertEquals(Offset(0f, 0f), tiny.clamp(5f, 5f))
   }
 }
 

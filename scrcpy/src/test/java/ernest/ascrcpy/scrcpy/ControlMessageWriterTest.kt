@@ -15,14 +15,28 @@ class ControlMessageWriterTest {
         assertArrayEquals(byteArrayOf(10, 0, 10, 1), out.toByteArray())
     }
 
-    @Test fun serializesStartAppAsTypeLengthAndUtf8Name(): Unit = runBlocking {
+    @Test fun serializesRequestKeyframeAsABareResetVideoType(): Unit = runBlocking {
         val out = ByteArrayOutputStream()
         val writer = ControlMessageWriter(capturing(out))
-        val name = "com.miui.home"
-        writer.startApp(name)
-        val written = out.toByteArray()
-        assertArrayEquals(byteArrayOf(16, name.length.toByte()), written.copyOfRange(0, 2))
-        assertArrayEquals(name.toByteArray(Charsets.UTF_8), written.copyOfRange(2, written.size))
+        writer.requestKeyframe()
+        assertArrayEquals(byteArrayOf(17), out.toByteArray())
+    }
+
+    @Test fun serializesReceiverReportAsTypeAndFiveBigEndianFields(): Unit = runBlocking {
+        val out = ByteArrayOutputStream()
+        val writer = ControlMessageWriter(capturing(out))
+        writer.sendReceiverReport(intervalMs = 200, received = 300, lost = 4, bytes = 65536, queueDelayMs = 87)
+        assertArrayEquals(
+            byteArrayOf(
+                27,
+                0, 0, 0, 200.toByte(),
+                0, 0, 1, 44,
+                0, 0, 0, 4,
+                0, 1, 0, 0,
+                0, 0, 0, 87,
+            ),
+            out.toByteArray(),
+        )
     }
 
     private fun capturing(out: ByteArrayOutputStream) = object : AdbChannel {

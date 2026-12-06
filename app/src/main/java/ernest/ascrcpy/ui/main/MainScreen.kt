@@ -23,8 +23,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,8 +52,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -129,10 +125,8 @@ fun MainScreen(viewModel: MainViewModel, modifier: Modifier = Modifier) {
     viewModel::stopQrPairing, connectUsb, viewModel::setTailcatAddress, viewModel::prepareWirelessPairing,
     viewModel::reconnectSavedWirelessDevice, viewModel::selectSavedWirelessDevice, viewModel.deviceClient,
     viewModel::selectConnectionHistory, viewModel::deleteConnectionHistory,
-    viewModel::setVideoMaxSize, viewModel::setVideoBitRate, viewModel::setVirtualDisplayEnabled,
-    viewModel::setVirtualDisplayWidth, viewModel::setVirtualDisplayHeight,
-    viewModel::setVirtualDisplayDpi, viewModel::setVirtualDisplayApp, viewModel::loadInstalledApps,
-    viewModel::setTurnScreenOff)
+    viewModel::setVideoMaxSize, viewModel::setVideoBitRate,
+    viewModel::setTurnScreenOff, viewModel::setUdpMode)
 }
 
 @Composable
@@ -168,13 +162,8 @@ internal fun MainScreen(
   onDeleteConnectionHistory: (String) -> Unit = {},
   onVideoMaxSizeChange: (Int) -> Unit = {},
   onVideoBitRateChange: (Int) -> Unit = {},
-  onVirtualDisplayEnabledChange: (Boolean) -> Unit = {},
-  onVirtualDisplayWidthChange: (String) -> Unit = {},
-  onVirtualDisplayHeightChange: (String) -> Unit = {},
-  onVirtualDisplayDpiChange: (String) -> Unit = {},
-  onVirtualDisplayAppChange: (String) -> Unit = {},
-  onLoadInstalledApps: () -> Unit = {},
   onTurnScreenOffChange: (Boolean) -> Unit = {},
+  onUdpModeChange: (Boolean) -> Unit = {},
 ) {
   var fullscreen by remember(state.connected) { mutableStateOf(state.connected) }
   var managingDevice by rememberSaveable { mutableStateOf(false) }
@@ -218,9 +207,8 @@ internal fun MainScreen(
       onMethodChange, onPairingHostChange, onPairingPortChange, onPairingCodeChange, onPair, onStartQr, onConnectUsb,
       onTailcatAddressChange, onPrepareWirelessPairing, onReconnectSavedWireless, onSelectSavedWireless,
       onSelectConnectionHistory, onDeleteConnectionHistory,
-      onVideoMaxSizeChange, onVideoBitRateChange, onVirtualDisplayEnabledChange, onVirtualDisplayWidthChange,
-      onVirtualDisplayHeightChange, onVirtualDisplayDpiChange, onVirtualDisplayAppChange,
-      onLoadInstalledApps, onTurnScreenOffChange,
+      onVideoMaxSizeChange, onVideoBitRateChange,
+      onTurnScreenOffChange, onUdpModeChange,
       onOpenDevice = { fullscreen = false; managingDevice = true },
       previewControls = {
         FloatingRemote(onKey, { fullscreen = true }, toggleOrientation, remoteState, Modifier.fillMaxSize())
@@ -273,13 +261,8 @@ private fun NormalScreen(
   onDeleteConnectionHistory: (String) -> Unit,
   onVideoMaxSizeChange: (Int) -> Unit,
   onVideoBitRateChange: (Int) -> Unit,
-  onVirtualDisplayEnabledChange: (Boolean) -> Unit,
-  onVirtualDisplayWidthChange: (String) -> Unit,
-  onVirtualDisplayHeightChange: (String) -> Unit,
-  onVirtualDisplayDpiChange: (String) -> Unit,
-  onVirtualDisplayAppChange: (String) -> Unit,
-  onLoadInstalledApps: () -> Unit,
   onTurnScreenOffChange: (Boolean) -> Unit,
+  onUdpModeChange: (Boolean) -> Unit,
   onOpenDevice: () -> Unit,
   previewControls: @Composable () -> Unit,
 ) {
@@ -436,9 +419,8 @@ private fun NormalScreen(
           }
         }
       }
-      MirrorOptionsCard(state, onVideoMaxSizeChange, onVideoBitRateChange, onVirtualDisplayEnabledChange,
-        onVirtualDisplayWidthChange, onVirtualDisplayHeightChange, onVirtualDisplayDpiChange,
-        onVirtualDisplayAppChange, onLoadInstalledApps, onTurnScreenOffChange)
+      MirrorOptionsCard(state, onVideoMaxSizeChange, onVideoBitRateChange,
+        onTurnScreenOffChange, onUdpModeChange)
       if (state.connected) {
         Card(Modifier.fillMaxWidth()) {
           Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -470,24 +452,18 @@ private fun NormalScreen(
  * Mirror session options applied the next time a scrcpy session starts.
  *
  * The card is always on screen, so options can be prepared before connecting or starting to mirror.
- * A running session keeps its negotiated size and display, so resolution and virtual display edits
- * apply to the next session; screen-off is a live control message and takes effect immediately.
+ * A running session keeps its negotiated size, so resolution edits apply to the next session;
+ * screen-off is a live control message and takes effect immediately.
  */
 @Composable
 private fun MirrorOptionsCard(
   state: MainUiState,
   onVideoMaxSizeChange: (Int) -> Unit,
   onVideoBitRateChange: (Int) -> Unit,
-  onVirtualDisplayEnabledChange: (Boolean) -> Unit,
-  onVirtualDisplayWidthChange: (String) -> Unit,
-  onVirtualDisplayHeightChange: (String) -> Unit,
-  onVirtualDisplayDpiChange: (String) -> Unit,
-  onVirtualDisplayAppChange: (String) -> Unit,
-  onLoadInstalledApps: () -> Unit,
   onTurnScreenOffChange: (Boolean) -> Unit,
+  onUdpModeChange: (Boolean) -> Unit,
 ) {
   val enabled = !state.busy
-  var pickingApp by remember { mutableStateOf(false) }
   Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
       Text(stringResource(R.string.mirror_options), style = MaterialTheme.typography.titleLarge)
@@ -519,31 +495,11 @@ private fun MirrorOptionsCard(
       }
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-          Text(stringResource(R.string.virtual_display), style = MaterialTheme.typography.titleMedium)
-          Text(stringResource(R.string.virtual_display_description),
+          Text(stringResource(R.string.udp_mode), style = MaterialTheme.typography.titleMedium)
+          Text(stringResource(R.string.udp_mode_description),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
-        Switch(checked = state.virtualDisplayEnabled, enabled = enabled,
-          onCheckedChange = onVirtualDisplayEnabledChange)
-      }
-      if (state.virtualDisplayEnabled) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          NumberField(state.virtualDisplayWidth, { onVirtualDisplayWidthChange(it) },
-            stringResource(R.string.virtual_display_width), enabled, Modifier.weight(1f))
-          NumberField(state.virtualDisplayHeight, { onVirtualDisplayHeightChange(it) },
-            stringResource(R.string.virtual_display_height), enabled, Modifier.weight(1f))
-          NumberField(state.virtualDisplayDpi, { onVirtualDisplayDpiChange(it) },
-            stringResource(R.string.virtual_display_dpi), enabled, Modifier.weight(1f))
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-          OutlinedTextField(state.virtualDisplayApp, onVirtualDisplayAppChange, Modifier.weight(1f),
-            label = { Text(stringResource(R.string.virtual_display_app)) },
-            placeholder = { Text(stringResource(R.string.virtual_display_app_hint)) },
-            singleLine = true, enabled = enabled)
-          TextButton(onClick = { pickingApp = true }, enabled = enabled) {
-            Text(stringResource(R.string.virtual_display_app_pick), maxLines = 1, softWrap = false)
-          }
-        }
+        Switch(checked = state.udpMode, enabled = enabled, onCheckedChange = onUdpModeChange)
       }
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -555,88 +511,6 @@ private fun MirrorOptionsCard(
       }
     }
   }
-  if (pickingApp) StartAppPicker(state, onDismiss = { pickingApp = false },
-    onRetry = onLoadInstalledApps, onPick = {
-    onVirtualDisplayAppChange(it)
-    pickingApp = false
-  })
-}
-
-/** Lists the target's installed apps so the virtual display's start app needs no typing. */
-@Composable
-private fun StartAppPicker(
-  state: MainUiState,
-  onDismiss: () -> Unit,
-  onRetry: () -> Unit,
-  onPick: (String) -> Unit,
-) {
-  var query by remember { mutableStateOf("") }
-  var showSystem by remember { mutableStateOf(false) }
-  // Read once when the picker opens; the dialog stays usable with whatever was listed before.
-  LaunchedEffect(Unit) {
-    if (state.installedApps.isEmpty() && !state.loadingApps && state.connected) onRetry()
-  }
-  val apps = remember(state.installedApps, query, showSystem) {
-    val text = query.trim()
-    state.installedApps.filter { (showSystem || !it.system) &&
-      (it.label.contains(text, ignoreCase = true) || it.packageName.contains(text, ignoreCase = true)) }
-  }
-  AlertDialog(onDismissRequest = onDismiss,
-    title = { Text(stringResource(R.string.virtual_display_app_picker_title)) },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-          placeholder = { Text(stringResource(R.string.virtual_display_app_search)) }, singleLine = true)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-          Text(stringResource(R.string.virtual_display_app_show_system), Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium)
-          Switch(checked = showSystem, onCheckedChange = { showSystem = it })
-        }
-        state.appsError?.let { message ->
-          Text(stringResource(R.string.virtual_display_app_error, message),
-            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        }
-        when {
-          state.loadingApps -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-          apps.isEmpty() -> Text(
-            stringResource(if (state.connected) R.string.virtual_display_app_empty
-              else R.string.virtual_display_app_disconnected),
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-          else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-            items(apps, key = { it.packageName }) { app ->
-              Column(Modifier.fillMaxWidth()
-                .clickable { onPick(app.packageName) }.padding(vertical = 10.dp)) {
-                Text(app.label, style = MaterialTheme.typography.bodyMedium)
-                if (app.label != app.packageName) {
-                  Text(app.packageName, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-              }
-            }
-          }
-        }
-        if (state.connected) {
-          TextButton(onClick = onRetry, enabled = !state.loadingApps) {
-            Text(stringResource(R.string.virtual_display_app_retry))
-          }
-        }
-      }
-    },
-    confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } })
-}
-
-/** Numeric-only input used by the virtual display fields, so no separators have to be typed. */
-@Composable
-private fun NumberField(
-  value: String,
-  onValueChange: (String) -> Unit,
-  label: String,
-  enabled: Boolean,
-  modifier: Modifier = Modifier,
-) {
-  OutlinedTextField(value, { onValueChange(it.filter(Char::isDigit).take(4)) }, modifier,
-    label = { Text(label) }, singleLine = true, enabled = enabled,
-    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
 }
 
 /** Short-edge limits offered for the mirrored video; 0 keeps the device's original size. */
@@ -818,13 +692,16 @@ private fun FloatingRemote(
     val bounds = if (state.collapsed) icon else panel
     val edgeThreshold = with(density) { RemoteLayout.EdgeThreshold.toPx() }
 
-    // Every placement keeps the top-left corner where the user put it, so growing the icon into the
-    // panel and shrinking it back never moves it; an untouched remote still docks to the right side.
-    val restingCenter = if (state.center.x.isNaN()) Offset(icon.maxX + icon.itemWidth / 2f, areaHeight / 2f)
-      else state.center
+    // The remote is anchored by its top-left corner. Expanding into the panel and collapsing back
+    // never rewrites that anchor, so only a drag can move it; an untouched remote docks to the right.
+    val restingTopLeft = if (state.anchor.x.isNaN()) {
+      icon.clamp(icon.maxX, (areaHeight - icon.itemHeight) / 2f)
+    } else {
+      icon.clamp(state.anchor.x, state.anchor.y)
+    }
     var dragged by remember { mutableStateOf<Offset?>(null) }
     var dragOrigin by remember { mutableStateOf(Offset.Zero) }
-    val actual = dragged ?: bounds.topLeft(restingCenter)
+    val actual = dragged ?: bounds.clamp(restingTopLeft.x, restingTopLeft.y)
 
     // The drag gesture outlives size changes, so it reads the live geometry instead of capturing
     // the values that were current when the gesture started.
@@ -860,13 +737,13 @@ private fun FloatingRemote(
       val remoteDescription = stringResource(R.string.floating_remote_control)
       Box(dragModifier.background(WeChatOverlayStrong, CircleShape)
         .semantics { contentDescription = remoteDescription }
-        .combinedClickable(onClick = { state.apply(expandRemote(actual, panel)) },
+        .combinedClickable(onClick = { state.collapsed = false },
           onLongClick = onToggleFullscreen), contentAlignment = Alignment.Center) {
         RemoteGlyph(RemoteIcon.RemoteControl, Color.White.copy(.92f), Modifier.size(23.dp))
       }
     } else {
       MiniRemote(onKey, onToggleFullscreen, onRotate,
-        { state.apply(keepRemote(actual, icon, collapsed = true)) }, metrics, dragModifier)
+        { state.collapsed = true }, metrics, dragModifier)
     }
   }
 }
@@ -975,22 +852,13 @@ internal data class RemoteBounds(val width: Float, val height: Float, val itemWi
   val maxY: Float get() = (height - itemHeight).coerceAtLeast(0f)
 
   fun clamp(x: Float, y: Float): Offset = Offset(x.coerceIn(0f, maxX), y.coerceIn(0f, maxY))
-
-  /** Top-left corner for a remote centred on [center], kept fully inside the area. */
-  fun topLeft(center: Offset): Offset = clamp(center.x - itemWidth / 2f, center.y - itemHeight / 2f)
-
-  /** Centre of a remote whose top-left corner is [topLeft]. */
-  fun centerOf(topLeft: Offset): Offset = Offset(topLeft.x + itemWidth / 2f, topLeft.y + itemHeight / 2f)
 }
 
-/** Resting placement of the floating remote: whether it is docked and where its centre sits. */
-internal data class RemotePlacement(val collapsed: Boolean, val center: Offset)
+/** Resting placement of the floating remote: whether it is collapsed and its icon's top-left. */
+internal data class RemotePlacement(val collapsed: Boolean, val anchor: Offset)
 
-/** Grows the docked icon into the panel without moving its top-left corner. */
-internal fun expandRemote(dropped: Offset, panel: RemoteBounds): RemotePlacement {
-  val topLeft = panel.clamp(dropped.x, dropped.y)
-  return RemotePlacement(collapsed = false, center = panel.centerOf(topLeft))
-}
+/** Grows the docked icon into the panel without rewriting the stored anchor. */
+internal fun expandRemote(anchor: Offset): RemotePlacement = RemotePlacement(collapsed = false, anchor = anchor)
 
 /** Shrinks the panel back to its icon and snaps it against the edge it was dropped on. */
 internal fun dockRemote(dropped: Offset, icon: RemoteBounds, nearLeft: Boolean, nearRight: Boolean): RemotePlacement {
@@ -999,13 +867,12 @@ internal fun dockRemote(dropped: Offset, icon: RemoteBounds, nearLeft: Boolean, 
     nearRight -> icon.maxX
     else -> dropped.x
   }
-  val topLeft = icon.clamp(x, dropped.y)
-  return RemotePlacement(collapsed = true, center = icon.centerOf(topLeft))
+  return RemotePlacement(collapsed = true, anchor = icon.clamp(x, dropped.y))
 }
 
 /** Leaves a plain drop exactly where the user put it. */
 internal fun keepRemote(dropped: Offset, bounds: RemoteBounds, collapsed: Boolean): RemotePlacement =
-  RemotePlacement(collapsed, bounds.centerOf(bounds.clamp(dropped.x, dropped.y)))
+  RemotePlacement(collapsed, bounds.clamp(dropped.x, dropped.y))
 
 /**
  * Resolves the resting placement for a drag that ended on [dropped] having started at [dragStartX].
@@ -1027,7 +894,7 @@ internal fun settleRemote(
   val nearRight = dropped.x >= bounds.maxX - edgeThreshold
   val pushedToEdge = abs(dropped.x - dragStartX) >= edgeThreshold
   return when {
-    collapsed && !nearLeft && !nearRight -> expandRemote(dropped, panel)
+    collapsed && !nearLeft && !nearRight -> expandRemote(dropped)
     !collapsed && pushedToEdge && (nearLeft || nearRight) -> dockRemote(dropped, icon, nearLeft, nearRight)
     else -> keepRemote(dropped, bounds, collapsed)
   }
@@ -1040,18 +907,18 @@ internal fun settleRemote(
  * main screen, or recreating the composition, keeps the remote where the user dropped it instead of
  * re-docking it to the right-hand edge.
  */
-internal class FloatingRemoteState(collapsed: Boolean = true, center: Offset = Offset(Float.NaN, Float.NaN)) {
+internal class FloatingRemoteState(collapsed: Boolean = true, anchor: Offset = Offset(Float.NaN, Float.NaN)) {
   var collapsed by mutableStateOf(collapsed)
-  var center by mutableStateOf(center)
+  var anchor by mutableStateOf(anchor)
 
   fun apply(placement: RemotePlacement) {
     collapsed = placement.collapsed
-    center = placement.center
+    anchor = placement.anchor
   }
 }
 
 private val FloatingRemoteStateSaver = listSaver<FloatingRemoteState, Any>(
-  save = { listOf(it.collapsed, it.center.x, it.center.y) },
+  save = { listOf(it.collapsed, it.anchor.x, it.anchor.y) },
   restore = { FloatingRemoteState(it[0] as Boolean, Offset(it[1] as Float, it[2] as Float)) },
 )
 

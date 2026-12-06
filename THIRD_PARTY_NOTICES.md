@@ -47,6 +47,49 @@ AScrcpy speaks the scrcpy wire protocol, which is an internal protocol of the sc
 versioned together with it. The bundled server and the client must therefore always be the same
 scrcpy version; see `SERVER_VERSION` in `ScrcpyClient.kt`.
 
+## scrcpy-server 3.3.4-ddlx (UDP transport)
+
+The optional UDP direct mode uses `scrcpy-server-v3.3.4-ddlx.apk`, a network-transport fork of the
+scrcpy 3.3.4 server (`scrcpy-py-ddlx`). It is built from that fork's Java sources and is covered by
+the same Apache License 2.0 and copyright holders as scrcpy above.
+
+This repository rebuilds the server from that fork's source with two local changes:
+
+- `MAX_PACKET_SIZE` in `udp/UdpMediaSender.java` is 1200 instead of 65507, so a video frame is
+  fragmented by the application protocol rather than by IP. The 65507-byte datagrams were split into
+  dozens of IP fragments and losing any single one discarded the whole frame, which made the picture
+  unusable over VPN and mobile links.
+- A receiver-feedback loop: the client reports loss and queueing delay, and `VideoLinkController`
+  adapts the encoder bit rate, requests a key frame and drops inter frames until it arrives. This
+  adds `TYPE_RECEIVER_REPORT` to `ControlMessage`/`ControlMessageReader`/`Controller`, and
+  `VideoLinkController`, `CaptureReset.requestBitrate()` and the drop gate in `SurfaceEncoder`.
+
+- Upstream: the `scrcpy-py-ddlx` fork of <https://github.com/Genymobile/scrcpy> (tag `v3.3.4`)
+- License: Apache License, Version 2.0
+- Corresponding source: the fork source tree used to build this asset; the only local modifications
+  are the packet-size constant and the receiver-feedback loop described above.
+- Binary SHA-256: `044b58ee76fb4cfe1fe8d9336b15c2d9347df08eba471a132f3e797f0e7faf35`
+
+## GameScrcpy gs-server 2.3.0 (GSCP/1 transport)
+
+The optional GameScrcpy mode uses `gs-server-2.3.0.apk` from the GameScrcpy project, stored as an
+application asset and launched with `app_process` on the target device.
+
+- Project: <https://github.com/NuoRan/GameScrcpy>
+- Version: `2.3.0` (GSCP/1 protocol version 2)
+- License: Apache License, Version 2.0
+- Corresponding source: <https://github.com/NuoRan/GameScrcpy/tree/v2.3.0>
+- Binary SHA-256: `9081a7f74c7451eda394565eb74bb9255f4d8b86cfd91464192e081798104833`
+
+Only the unmodified server binary is redistributed. The controller side - the GSCP/1 handshake,
+media packet handling and `MediaCodec` decoder - is an independent implementation in this
+repository, written from the protocol specification and golden vectors published by the project.
+
+The Reed-Solomon erasure decoder in
+`scrcpy/src/main/java/ernest/ascrcpy/scrcpy/ReedSolomon.kt` is a Kotlin port of
+`android/protocol/src/main/java/com/gamescrcpy/protocol/ReedSolomon.java` from the same project,
+distributed under the same Apache License 2.0.
+
 ## Design reference
 
 The visual language of the floating remote follows the Tencent WeUI design language. WeUI is an open

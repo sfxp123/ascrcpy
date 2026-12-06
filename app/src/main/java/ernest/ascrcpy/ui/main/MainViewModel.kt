@@ -18,8 +18,6 @@ import ernest.ascrcpy.adb.transport.UsbAdbTransport
 import ernest.ascrcpy.scrcpy.ScrcpyClient
 import ernest.ascrcpy.scrcpy.ScrcpyConfig
 import ernest.ascrcpy.scrcpy.ScrcpyState
-import ernest.ascrcpy.scrcpy.VirtualDisplay
-import ernest.ascrcpy.ui.device.AppInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,15 +27,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.channels.Channel
 import kotlin.math.roundToInt
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.channels.Channel
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 
 enum class ConnectionMethod { TCP, TAILCAT, TAILCAT_WIRELESS, WIRELESS_CODE, WIRELESS_QR, USB }
 
@@ -77,15 +72,9 @@ data class MainUiState(
   val scrcpyState: ScrcpyState = ScrcpyState.Idle,
   val videoMaxSize: Int = 720,
   val videoBitRate: Int = 8_000_000,
-  val virtualDisplayEnabled: Boolean = false,
-  val virtualDisplayWidth: String = "",
-  val virtualDisplayHeight: String = "",
-  val virtualDisplayDpi: String = "",
-  val virtualDisplayApp: String = "",
-  val installedApps: List<AppInfo> = emptyList(),
-  val loadingApps: Boolean = false,
-  val appsError: String? = null,
   val turnScreenOff: Boolean = false,
+  /** Mirrors through the GameScrcpy gs-server over the GSCP/1 protocol instead of scrcpy. */
+  val udpMode: Boolean = false,
 ) {
   val connected: Boolean get() = connectionState is AdbConnectionState.Connected
 }
@@ -113,12 +102,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     savedWirelessDevices = savedWirelessDevices,
     videoMaxSize = preferences.getInt(VIDEO_MAX_SIZE_KEY, 720),
     videoBitRate = preferences.getInt(VIDEO_BIT_RATE_KEY, 8_000_000),
-    virtualDisplayEnabled = preferences.getBoolean(VIRTUAL_DISPLAY_ENABLED_KEY, false),
-    virtualDisplayWidth = preferences.getString(VIRTUAL_DISPLAY_WIDTH_KEY, "") ?: "",
-    virtualDisplayHeight = preferences.getString(VIRTUAL_DISPLAY_HEIGHT_KEY, "") ?: "",
-    virtualDisplayDpi = preferences.getString(VIRTUAL_DISPLAY_DPI_KEY, "") ?: "",
-    virtualDisplayApp = preferences.getString(VIRTUAL_DISPLAY_APP_KEY, "") ?: "",
     turnScreenOff = preferences.getBoolean(TURN_SCREEN_OFF_KEY, false),
+    udpMode = preferences.getBoolean(UDP_MODE_KEY, false),
   ))
   private var surface: Surface? = null
   private var mirrorJob: Job? = null
@@ -168,123 +153,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     form.update { copy(videoBitRate = value) }
   }
 
-  fun setVirtualDisplayEnabled(value: Boolean) {
-    preferences.edit().putBoolean(VIRTUAL_DISPLAY_ENABLED_KEY, value).apply()
-    form.update { copy(virtualDisplayEnabled = value) }
-  }
-
-  fun setVirtualDisplayWidth(value: String) {
-    val digits = value.filter(Char::isDigit).take(4)
-    preferences.edit().putString(VIRTUAL_DISPLAY_WIDTH_KEY, digits).apply()
-    form.update { copy(virtualDisplayWidth = digits) }
-  }
-
-  fun setVirtualDisplayHeight(value: String) {
-    val digits = value.filter(Char::isDigit).take(4)
-    preferences.edit().putString(VIRTUAL_DISPLAY_HEIGHT_KEY, digits).apply()
-    form.update { copy(virtualDisplayHeight = digits) }
-  }
-
-  fun setVirtualDisplayDpi(value: String) {
-    val digits = value.filter(Char::isDigit).take(4)
-    preferences.edit().putString(VIRTUAL_DISPLAY_DPI_KEY, digits).apply()
-    form.update { copy(virtualDisplayDpi = digits) }
-  }
-
-  /** Package (or `+`/`?` prefixed name) started on the virtual display; blank means the launcher. */
-  fun setVirtualDisplayApp(value: String) {
-    val name = value.trim().take(64)
-    preferences.edit().putString(VIRTUAL_DISPLAY_APP_KEY, name).apply()
-    form.update { copy(virtualDisplayApp = name) }
-  }
-
-  /** Reads the installed apps so the start-app field can be filled from a list instead of typed. */
-  fun loadInstalledApps() {
-    if (form.value.loadingApps) return
-    form.update { copy(loadingApps = true, appsError = null) }
-    viewModelScope.launch {
-      try {
-        val apps = withTimeout(APP_LIST_TIMEOUT_MILLIS) { readInstalledApps() }
-        form.update { copy(loadingApps = false, installedApps = apps) }
-        // Labels need an APK parser on the target, so they load after the list is already usable.
-        val labels = try {
-          withTimeoutOrNull(APP_LABEL_TIMEOUT_MILLIS) { readAppLabels() }.orEmpty()
-        } catch (error: CancellationException) {
-          throw error
-        } catch (error: Exception) {
-          emptyMap<String, String>()
-        }
-        if (labels.isNotEmpty()) {
-          form.update { copy(installedApps = installedApps.map { app ->
-            labels[app.packageName]?.let { app.copy(label = it) } ?: app
-          }) }
-        }
-      } catch (error: CancellationException) {
-        form.update { copy(loadingApps = false) }
-        throw error
-      } catch (error: Exception) {
-        form.update { copy(loadingApps = false, appsError = error.message ?: error.javaClass.simpleName) }
-      }
-    }
-  }
-
-  /**
-   * Lists packages over a raw shell channel. The facade's `shell()` is serialized with the rest of
-   * its API, and `pm list packages` already reports the current user, so neither is needed here.
-   */
-  private suspend fun readInstalledApps(): List<AppInfo> = withContext(Dispatchers.IO) {
-    val disabled = shellText("pm list packages -d").lineSequence()
-      .filter { it.startsWith("package:") }.map { it.removePrefix("package:").trim() }.toSet()
-    val packages = shellText("pm list packages -f").lineSequence().mapNotNull { line ->
-      if (!line.startsWith("package:")) return@mapNotNull null
-      val raw = line.removePrefix("package:")
-      val split = raw.lastIndexOf('=')
-      if (split <= 0) null else raw.substring(split + 1).trim() to raw.substring(0, split)
-    }.toList()
-    packages.map { (pkg, apk) ->
-      AppInfo(pkg, "—", "—",
-        listOf("/system/", "/system_ext/", "/product/", "/vendor/", "/odm/").any { apk.startsWith(it) },
-        pkg !in disabled)
-    }.distinctBy { it.packageName }.sortedBy { it.packageName.lowercase() }
-  }
-
-  /**
-   * Reads each app's display name by running `aapt dump badging` on its APK inside the target.
-   *
-   * Only some devices ship `aapt`; the script exits before printing anything when it is missing,
-   * so the picker keeps package names in that case.
-   */
-  private suspend fun readAppLabels(): Map<String, String> = withContext(Dispatchers.IO) {
-    val script = "command -v aapt >/dev/null 2>&1 || exit 3; " +
-      "for p in \$(pm list packages -f); do " +
-      "apk=\${p%=*}; apk=\${apk#package:}; pkg=\${p##*=}; " +
-      "label=\$(aapt dump badging \"\$apk\" 2>/dev/null | " +
-      "sed -n \"s/^application-label:'\\(.*\\)'\$/\\1/p\" | head -n 1); " +
-      "echo \"\$pkg|\$label\"; done"
-    shellText(script).lineSequence().mapNotNull { line ->
-      val separator = line.indexOf('|')
-      if (separator <= 0) null
-      else line.substring(0, separator).trim() to line.substring(separator + 1).trim()
-    }.filter { it.second.isNotBlank() }.toMap()
-  }
-
-  /** Runs a shell command on a private channel and returns everything it printed. */
-  private suspend fun shellText(command: String): String = withContext(Dispatchers.IO) {
-    val channel = client.open("shell:$command")
-    try {
-      val output = ByteArrayOutputStream()
-      val buffer = ByteArray(8_192)
-      while (true) {
-        val count = channel.read(buffer, 0, buffer.size)
-        if (count <= 0) break
-        output.write(buffer, 0, count)
-      }
-      output.toString(Charsets.UTF_8.name())
-    } finally {
-      runCatching { channel.close() }
-    }
-  }
-
   fun setTurnScreenOff(value: Boolean) {
     preferences.edit().putBoolean(TURN_SCREEN_OFF_KEY, value).apply()
     form.update { copy(turnScreenOff = value) }
@@ -293,6 +161,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       viewModelScope.launch { scrcpy.setDisplayPower(!value) }
     }
   }
+
+  fun setUdpMode(value: Boolean) {
+    preferences.edit().putBoolean(UDP_MODE_KEY, value).apply()
+    form.update { copy(udpMode = value) }
+  }
+
   fun usbDevices(): List<UsbDevice> = UsbAdbTransport.discover(usbManager)
   fun hasUsbPermission(device: UsbDevice): Boolean = usbManager.hasPermission(device)
 
@@ -799,52 +673,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) return
     mirrorJob = viewModelScope.launch {
       val snapshot = form.value
-      val virtualDisplay = if (snapshot.virtualDisplayEnabled) {
-        parseVirtualDisplay(snapshot.virtualDisplayWidth, snapshot.virtualDisplayHeight,
-          snapshot.virtualDisplayDpi) ?: run {
-          form.update { copy(console = string(R.string.log_invalid_virtual_display_size)) }
-          return@launch
-        }
-      } else null
-      val aspect = virtualDisplay?.let { display ->
-        val short = minOf(display.width, display.height)
-        val long = maxOf(display.width, display.height)
-        if (short > 0) long.toFloat() / short else null
-      } ?: deviceLongestShortestRatio()
-      // scrcpy rejects new_display below Android 10, so fail with a message instead of a black screen.
-      if (virtualDisplay != null && (deviceSdk() ?: Int.MAX_VALUE) < 29) {
-        form.update { copy(console = string(R.string.log_virtual_display_requires_android_10)) }
-        return@launch
-      }
+      val aspect = deviceLongestShortestRatio()
       val config = ScrcpyConfig(
         maxSize = maxSizeForShortEdge(snapshot.videoMaxSize, aspect ?: DEFAULT_PHONE_ASPECT),
         videoBitRate = snapshot.videoBitRate,
-        virtualDisplay = virtualDisplay,
         turnScreenOff = snapshot.turnScreenOff,
       )
       form.update { copy(busy = true, console = string(R.string.log_starting_scrcpy)) }
-      // Resolve the app to start before the session starts: shell commands must not run mid-mirror.
-      val startApp = if (virtualDisplay == null) null
-        else snapshot.virtualDisplayApp.ifBlank { launcherPackage() ?: "" }
-          .ifBlank { null }
-      if (virtualDisplay != null && startApp == null) {
-        form.update { copy(busy = false, console = string(R.string.log_virtual_display_no_app)) }
-        return@launch
-      }
       runCatching {
-        getApplication<Application>().assets.open("scrcpy-server-v5.0.1").use { server ->
-          scrcpy.start(server, output, config)
+        val serverAsset = if (snapshot.udpMode) "gs-server-2.3.0.apk"
+          else "scrcpy-server-v5.0.1"
+        getApplication<Application>().assets.open(serverAsset).use { server ->
+          if (snapshot.udpMode) {
+            scrcpy.startGscp(server, snapshot.host, output, config)
+          } else {
+            scrcpy.start(server, output, config)
+          }
         }
-        // A virtual display shows nothing (black or a bare wallpaper) until an app is started on it.
-        if (startApp != null) scrcpy.startApp(startApp)
       }.onFailure { error -> form.update { copy(console = error.stackTraceToString()) } }
       form.update { copy(busy = false) }
     }
   }
-
-  /** SDK level of the connected device, used to reject options the bundled server cannot honor. */
-  private suspend fun deviceSdk(): Int? =
-    runCatching { client.shell("getprop ro.build.version.sdk").text() }.getOrNull()?.trim()?.toIntOrNull()
 
   /** Longest/shortest ratio of the device display, used to turn a short-edge target into max_size. */
   private suspend fun deviceLongestShortestRatio(): Float? {
@@ -854,16 +703,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val height = match.groupValues[2].toIntOrNull() ?: return null
     if (width <= 0 || height <= 0) return null
     return maxOf(width, height).toFloat() / minOf(width, height)
-  }
-
-  /** Package of the device's home app, which gives a fresh virtual display something to render. */
-  private suspend fun launcherPackage(): String? {
-    val output = runCatching {
-      client.shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
-        .text()
-    }.getOrNull() ?: return null
-    val resolved = output.lineSequence().map { it.trim() }.lastOrNull { it.contains('/') } ?: return null
-    return resolved.substringBefore('/').takeIf { it.isNotBlank() }
   }
 
   fun stopMirroring() {
@@ -994,38 +833,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     const val SURFACE_SETTLE_DELAY_MILLIS = 300L
     const val VIDEO_MAX_SIZE_KEY = "video_max_size_v1"
     const val VIDEO_BIT_RATE_KEY = "video_bit_rate_v1"
-    const val VIRTUAL_DISPLAY_ENABLED_KEY = "virtual_display_enabled_v1"
-    const val VIRTUAL_DISPLAY_WIDTH_KEY = "virtual_display_width_v2"
-    const val VIRTUAL_DISPLAY_HEIGHT_KEY = "virtual_display_height_v2"
-    const val VIRTUAL_DISPLAY_DPI_KEY = "virtual_display_dpi_v2"
-    const val VIRTUAL_DISPLAY_APP_KEY = "virtual_display_app_v1"
     const val TURN_SCREEN_OFF_KEY = "turn_screen_off_v1"
-    /** Bounds the package listing so a hung shell cannot keep the picker spinning forever. */
-    const val APP_LIST_TIMEOUT_MILLIS = 20_000L
-    /** Labels run one `aapt` process per package, so they get a longer, best-effort budget. */
-    const val APP_LABEL_TIMEOUT_MILLIS = 60_000L
+    const val UDP_MODE_KEY = "udp_mode_v1"
   }
 }
 
 private fun logTailcatFailure(stage: String, error: Exception) {
   // Exception messages may contain endpoint details, so log only the failure class.
   android.util.Log.w("TailcatSession", "stage=$stage failed type=${error.javaClass.simpleName}")
-}
-
-/**
- * Parses the numeric virtual display fields. All fields blank means the device's main display size
- * and density; a width requires a height, and an entered dpi must be positive.
- */
-internal fun parseVirtualDisplay(width: String, height: String, dpi: String): VirtualDisplay? {
-  val parsedWidth = width.toIntOrNull()
-  val parsedHeight = height.toIntOrNull()
-  val parsedDpi = dpi.toIntOrNull()
-  return when {
-    width.isBlank() && height.isBlank() && dpi.isBlank() -> VirtualDisplay()
-    parsedWidth != null && parsedHeight != null && parsedWidth > 0 && parsedHeight > 0 &&
-      (dpi.isBlank() || (parsedDpi != null && parsedDpi > 0)) -> VirtualDisplay(parsedWidth, parsedHeight, parsedDpi ?: 0)
-    else -> null
-  }
 }
 
 /**
